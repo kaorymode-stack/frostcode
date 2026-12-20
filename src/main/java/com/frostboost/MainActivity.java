@@ -18,23 +18,21 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 
 import android.graphics.drawable.GradientDrawable;
 
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 
 import android.provider.Settings;
-
-import android.text.Editable;
-import android.text.TextWatcher;
 
 import android.util.Rational;
 import android.util.TypedValue;
@@ -43,8 +41,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 
-import android.widget.ArrayAdapter;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -63,74 +59,93 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import rikka.shizuku.Shizuku;
+
 public class MainActivity extends Activity {
 
     private static final int BG = 0xFF02050B;
-    private static final int CARD = 0xFF0A1426;
-    private static final int CARD2 = 0xFF0E1D36;
-    private static final int BORDER = 0xFF192E4B;
     private static final int WHITE = 0xFFF5F8FF;
-    private static final int MUTED = 0xFF859BBB;
-    private static final int BLUE = 0xFF3285FF;
-    private static final int CYAN = 0xFF60DAFF;
-    private static final int GREEN = 0xFF42E5A1;
-    private static final int ORANGE = 0xFFFFB552;
-    private static final int RED = 0xFFFF526D;
+    private static final int MUTED = 0xFF91A7C6;
+    private static final int BLUE = 0xFF489EFF;
+    private static final int CYAN = 0xFF71DEFF;
+    private static final int GREEN = 0xFF50EDAF;
+    private static final int RED = 0xFFFF607A;
+    private static final int ORANGE = 0xFFFFB760;
 
-    private static final String FAVORITES = "favorites";
-    private static final long INTERVAL = 2000L;
+    private static final int SHIZUKU_REQUEST = 2001;
+
+    private static final String STANDOFF =
+        "com.axlebolt.standoff2";
+
+    private static final String SHIZUKU_APP =
+        "moe.shizuku.privileged.api";
 
     private final Handler handler =
         new Handler(Looper.getMainLooper());
 
-    private final ExecutorService scanner =
+    private final ExecutorService worker =
         Executors.newSingleThreadExecutor();
 
-    private final List<Game> apps =
+    private final List<Game> applications =
         new ArrayList<>();
 
     private final Set<String> favorites =
         new HashSet<>();
 
-    private SharedPreferences preferences;
+    private final View[] pages = new View[4];
+
+    private final TextView[] tabs = new TextView[4];
+
+    private SharedPreferences prefs;
 
     private PowerManager power;
+
     private ActivityManager memory;
 
-    private LinearLayout dashboard;
+    private LinearLayout main;
+
     private LinearLayout mini;
+
     private LinearLayout homeGames;
-    private LinearLayout gamesList;
 
-    private final View[] pages = new View[3];
+    private LinearLayout library;
 
-    private final TextView[] navigation =
-        new TextView[3];
-
-    private TextView temperature;
     private TextView thermal;
+
     private TextView ram;
+
+    private TextView hz;
+
     private TextView battery;
-    private TextView refresh;
-    private TextView powerMode;
-    private TextView miniTemp;
+
+    private TextView miniTemperature;
+
     private TextView miniStatus;
+
+    private TextView shizukuStatus;
+
+    private TextView selectedProfile;
+
     private TextView gameCount;
-    private TextView warning;
+
+    private TemperatureRing ring;
 
     private TemperatureGraph graph;
 
     private boolean active;
+
     private boolean scanning;
-    private boolean warned;
-    private boolean scanFinished;
+
+    private boolean scanComplete;
 
     private int currentPage;
 
     private static final class Game {
 
         final String name;
+
         final String packageName;
+
         final boolean game;
 
         Game(
@@ -141,11 +156,6 @@ public class MainActivity extends Activity {
             this.name = name;
             this.packageName = packageName;
             this.game = game;
-        }
-
-        @Override
-        public String toString() {
-            return name;
         }
     }
 
@@ -159,22 +169,47 @@ public class MainActivity extends Activity {
 
             updateStats();
 
-            handler.postDelayed(this, INTERVAL);
+            handler.postDelayed(this, 2000L);
         }
     };
 
-    @Override
-    protected void onCreate(Bundle state) {
-        super.onCreate(state);
+    private final Shizuku.OnRequestPermissionResultListener
+        permissionListener =
+            (requestCode, grantResult) -> {
+                if (requestCode != SHIZUKU_REQUEST) {
+                    return;
+                }
 
-        preferences = getSharedPreferences(
+                runOnUiThread(() -> {
+                    if (isDestroyed()) {
+                        return;
+                    }
+
+                    updateShizuku();
+
+                    if (
+                        grantResult ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        toast("Shizuku подключён");
+                    } else {
+                        toast("Разрешение не выдано");
+                    }
+                });
+            };
+
+    @Override
+    protected void onCreate(Bundle savedState) {
+        super.onCreate(savedState);
+
+        prefs = getSharedPreferences(
             "frostboost",
             MODE_PRIVATE
         );
 
         favorites.addAll(
-            preferences.getStringSet(
-                FAVORITES,
+            prefs.getStringSet(
+                "favorites",
                 Collections.emptySet()
             )
         );
@@ -186,16 +221,21 @@ public class MainActivity extends Activity {
             getSystemService(ACTIVITY_SERVICE);
 
         getWindow().setStatusBarColor(BG);
+
         getWindow().setNavigationBarColor(BG);
 
         createInterface();
 
-        int initialPage = state == null
+        Shizuku.addRequestPermissionResultListener(
+            permissionListener
+        );
+
+        int page = savedState == null
             ? 0
-            : state.getInt("page", 0);
+            : savedState.getInt("page", 0);
 
         showPage(
-            Math.max(0, Math.min(2, initialPage))
+            Math.max(0, Math.min(3, page))
         );
 
         showMini(isInPictureInPictureMode());
@@ -208,9 +248,17 @@ public class MainActivity extends Activity {
         active = true;
 
         handler.removeCallbacks(monitor);
+
         handler.post(monitor);
 
         scanApplications();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+
+        updateShizuku();
     }
 
     @Override
@@ -231,7 +279,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        scanner.shutdownNow();
+        Shizuku.removeRequestPermissionResultListener(
+            permissionListener
+        );
+
+        worker.shutdownNow();
 
         handler.removeCallbacksAndMessages(null);
 
@@ -245,22 +297,22 @@ public class MainActivity extends Activity {
         );
     }
 
-    private LinearLayout vertical() {
-        LinearLayout view = new LinearLayout(this);
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
 
-        view.setOrientation(LinearLayout.VERTICAL);
+        layout.setOrientation(LinearLayout.VERTICAL);
 
-        return view;
+        return layout;
     }
 
-    private LinearLayout horizontal() {
-        LinearLayout view = new LinearLayout(this);
+    private LinearLayout row() {
+        LinearLayout layout = new LinearLayout(this);
 
-        view.setOrientation(LinearLayout.HORIZONTAL);
+        layout.setOrientation(LinearLayout.HORIZONTAL);
 
-        view.setGravity(Gravity.CENTER_VERTICAL);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
 
-        return view;
+        return layout;
     }
 
     private LinearLayout.LayoutParams size(
@@ -274,29 +326,41 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams full() {
-        return size(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        );
+        return size(-1, -2);
     }
 
     private LinearLayout.LayoutParams weight() {
         return new LinearLayout.LayoutParams(
             0,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
+            -2,
             1f
+        );
+    }
+
+    private void gap(LinearLayout parent, int height) {
+        parent.addView(
+            new View(this),
+            size(1, dp(height))
+        );
+    }
+
+    private void space(LinearLayout parent, int width) {
+        parent.addView(
+            new View(this),
+            size(dp(width), 1)
         );
     }
 
     private TextView text(
         String value,
-        int fontSize,
+        float fontSize,
         int color,
         boolean bold
     ) {
         TextView view = new TextView(this);
 
         view.setText(value);
+
         view.setTextColor(color);
 
         view.setTextSize(
@@ -316,101 +380,117 @@ public class MainActivity extends Activity {
         return view;
     }
 
-    private GradientDrawable rounded(
-        int color,
-        int radius
-    ) {
-        GradientDrawable background =
-            new GradientDrawable();
-
-        background.setColor(color);
-
-        background.setCornerRadius(dp(radius));
-
-        background.setStroke(dp(1), BORDER);
-
-        return background;
-    }
-
-    private GradientDrawable gradient(
-        int start,
-        int end,
-        int radius
-    ) {
+    private GradientDrawable glass(int radius) {
         GradientDrawable background =
             new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{start, end}
+                new int[]{
+                    0xE51A345A,
+                    0xD20D1D36,
+                    0xE0071020
+                }
             );
 
         background.setCornerRadius(dp(radius));
 
+        background.setStroke(
+            dp(1),
+            0x408ABFFF
+        );
+
         return background;
     }
 
-    private void gap(
-        LinearLayout parent,
-        int amount
-    ) {
-        parent.addView(
-            new View(this),
-            size(1, dp(amount))
+    private GradientDrawable blueGlass() {
+        GradientDrawable background =
+            new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{
+                    0xFF5BAAFF,
+                    0xFF257CFF,
+                    0xFF1248B8
+                }
+            );
+
+        background.setCornerRadius(dp(48));
+
+        background.setStroke(
+            dp(1),
+            0x80BBE7FF
         );
+
+        return background;
     }
 
-    private void space(
-        LinearLayout parent,
-        int amount
-    ) {
-        parent.addView(
-            new View(this),
-            size(dp(amount), 1)
+    private LinearLayout card() {
+        LinearLayout layout = column();
+
+        layout.setBackground(glass(30));
+
+        layout.setPadding(
+            dp(18),
+            dp(18),
+            dp(18),
+            dp(18)
         );
+
+        return layout;
     }
 
     private TextView button(
         String title,
         Runnable action
     ) {
-        TextView view = text(
+        TextView button = text(
             title,
-            15,
+            16,
             WHITE,
             true
         );
 
-        view.setGravity(Gravity.CENTER);
+        button.setGravity(Gravity.CENTER);
 
-        view.setPadding(
-            dp(15),
-            dp(15),
-            dp(15),
-            dp(15)
+        button.setPadding(
+            dp(13),
+            dp(17),
+            dp(13),
+            dp(17)
         );
 
-        view.setBackground(
-            gradient(
-                0xFF3285FF,
-                0xFF1551BF,
-                18
-            )
-        );
+        button.setBackground(blueGlass());
 
-        view.setOnClickListener(v -> {
-            animateButton(v);
+        button.setElevation(dp(3));
+
+        button.setOnClickListener(view -> {
+            animatePress(view);
             action.run();
         });
 
-        return view;
+        return button;
     }
 
-    private void animateButton(View view) {
+    private TextView secondaryButton(
+        String title,
+        Runnable action
+    ) {
+        TextView button = button(title, action);
+
+        button.setBackground(glass(35));
+
+        button.setElevation(0);
+
+        button.setTextColor(CYAN);
+
+        return button;
+    }
+
+    private void animatePress(View view) {
         view.animate().cancel();
 
         view.animate()
-            .scaleX(0.95f)
-            .scaleY(0.95f)
-            .setDuration(80)
+            .scaleX(0.96f)
+            .scaleY(0.96f)
+            .setDuration(75)
             .withEndAction(() ->
                 view.animate()
                     .scaleX(1f)
@@ -430,21 +510,18 @@ public class MainActivity extends Activity {
             View.OVER_SCROLL_NEVER
         );
 
-        LinearLayout content = vertical();
+        LinearLayout content = column();
 
         content.setPadding(
-            dp(19),
+            dp(18),
             dp(20),
-            dp(19),
-            dp(25)
+            dp(18),
+            dp(24)
         );
 
         scroll.addView(
             content,
-            new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            new ScrollView.LayoutParams(-1, -2)
         );
 
         pages[index] = scroll;
@@ -455,115 +532,94 @@ public class MainActivity extends Activity {
     private void createInterface() {
         FrameLayout root = new FrameLayout(this);
 
-        root.setBackgroundColor(BG);
-
-        dashboard = vertical();
-
-        root.addView(
-            dashboard,
-            new FrameLayout.LayoutParams(-1, -1)
-        );
-
-        FrameLayout container =
-            new FrameLayout(this);
-
-        dashboard.addView(
-            container,
-            new LinearLayout.LayoutParams(
-                -1,
-                0,
-                1f
+        root.setBackground(
+            new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{
+                    0xFF07152B,
+                    BG,
+                    0xFF030914
+                }
             )
         );
 
-        createHome(page(0));
-        createGames(page(1));
-        createSystem(page(2));
+        main = column();
 
-        for (View view : pages) {
+        root.addView(
+            main,
+            new FrameLayout.LayoutParams(-1, -1)
+        );
+
+        FrameLayout container = new FrameLayout(this);
+
+        main.addView(
+            container,
+            new LinearLayout.LayoutParams(-1, 0, 1f)
+        );
+
+        buildHome(page(0));
+        buildGames(page(1));
+        buildEngine(page(2));
+        buildSettings(page(3));
+
+        for (View page : pages) {
             container.addView(
-                view,
+                page,
                 new FrameLayout.LayoutParams(-1, -1)
             );
         }
 
-        createNavigation();
-        createMiniMonitor(root);
+        buildNavigation();
+
+        buildMini(root);
 
         setContentView(root);
     }
 
-    private void createHome(LinearLayout parent) {
-        TextView title = text(
-            "FrostBoost",
-            34,
-            WHITE,
-            true
+    private void heading(
+        LinearLayout parent,
+        String title,
+        String description
+    ) {
+        parent.addView(
+            text(title, 31, WHITE, true)
         );
 
-        parent.addView(title);
-
-        gap(parent, 5);
+        gap(parent, 7);
 
         TextView subtitle = text(
-            "GAME PERFORMANCE CENTER",
-            11,
+            description,
+            12,
             BLUE,
             true
         );
 
-        subtitle.setLetterSpacing(0.12f);
+        subtitle.setLetterSpacing(0.06f);
 
         parent.addView(subtitle);
 
-        gap(parent, 23);
+        gap(parent, 22);
+    }
 
-        LinearLayout panel = vertical();
+    private void buildHome(LinearLayout parent) {
+        heading(
+            parent,
+            "FrostBoost",
+            Build.MANUFACTURER.toUpperCase(
+                Locale.ROOT
+            ) + "  •  " + Build.MODEL
+        );
+
+        LinearLayout panel = card();
 
         panel.setGravity(Gravity.CENTER);
 
-        panel.setPadding(
-            dp(16),
-            dp(20),
-            dp(16),
-            dp(15)
-        );
-
-        panel.setBackground(
-            gradient(
-                0xFF123465,
-                0xFF071120,
-                30
-            )
-        );
+        ring = new TemperatureRing(this);
 
         panel.addView(
-            text(
-                "ТЕМПЕРАТУРА БАТАРЕИ",
-                11,
-                MUTED,
-                true
-            )
+            ring,
+            size(-1, dp(184))
         );
-
-        gap(panel, 8);
-
-        panel.addView(
-            text("❄", 43, CYAN, false)
-        );
-
-        gap(panel, 6);
-
-        temperature = text(
-            "—",
-            47,
-            WHITE,
-            true
-        );
-
-        panel.addView(temperature);
-
-        gap(panel, 10);
 
         thermal = text(
             "Получение данных…",
@@ -572,62 +628,34 @@ public class MainActivity extends Activity {
             true
         );
 
+        thermal.setGravity(Gravity.CENTER);
+
         panel.addView(thermal);
 
-        gap(panel, 12);
+        gap(panel, 10);
 
         graph = new TemperatureGraph(this);
 
         panel.addView(
             graph,
-            size(-1, dp(55))
-        );
-
-        gap(panel, 5);
-
-        panel.addView(
-            text(
-                "Последние 60 измерений",
-                11,
-                MUTED,
-                false
-            )
+            size(-1, dp(50))
         );
 
         parent.addView(panel, full());
 
-        warning = text(
-            "Сильный нагрев. Рекомендуется " +
-            "приостановить игру.",
-            14,
-            RED,
-            true
-        );
-
-        warning.setPadding(
-            dp(10),
-            dp(15),
-            dp(10),
-            dp(5)
-        );
-
-        warning.setVisibility(View.GONE);
-
-        parent.addView(warning, full());
-
         gap(parent, 13);
 
-        LinearLayout stats = horizontal();
+        LinearLayout stats = row();
 
-        ram = stat(stats, "RAM", CYAN);
-
-        space(stats, 8);
-
-        refresh = stat(stats, "Экран", BLUE);
+        ram = makeStat(stats, "RAM", CYAN);
 
         space(stats, 8);
 
-        battery = stat(stats, "Заряд", GREEN);
+        hz = makeStat(stats, "Экран", BLUE);
+
+        space(stats, 8);
+
+        battery = makeStat(stats, "Заряд", GREEN);
 
         parent.addView(stats, full());
 
@@ -635,193 +663,411 @@ public class MainActivity extends Activity {
 
         parent.addView(
             button(
-                "◫   Монитор поверх игры",
+                "⚡  ОПТИМИЗИРОВАТЬ",
+                this::optimize
+            ),
+            full()
+        );
+
+        gap(parent, 11);
+
+        parent.addView(
+            secondaryButton(
+                "◫  Монитор поверх игры",
                 this::openMini
             ),
             full()
         );
 
-        gap(parent, 25);
+        gap(parent, 23);
 
-        LinearLayout heading = horizontal();
+        LinearLayout section = row();
 
-        heading.addView(
+        section.addView(
             text("Мои игры", 22, WHITE, true),
             weight()
         );
 
         TextView add = text(
             "＋",
-            27,
+            26,
             CYAN,
             true
         );
 
         add.setGravity(Gravity.CENTER);
 
-        add.setBackground(
-            rounded(CARD2, 15)
+        add.setBackground(glass(25));
+
+        add.setOnClickListener(
+            v -> chooseGames()
         );
 
-        add.setOnClickListener(v ->
-            openGamePicker()
-        );
-
-        heading.addView(
+        section.addView(
             add,
-            size(dp(44), dp(44))
+            size(dp(46), dp(46))
         );
 
-        parent.addView(heading, full());
+        parent.addView(section, full());
 
         gap(parent, 13);
 
-        homeGames = vertical();
+        homeGames = column();
 
         parent.addView(homeGames, full());
 
         homeGames.addView(
-            text(
-                "Поиск игр…",
-                14,
-                MUTED,
-                false
-            )
+            text("Поиск игр…", 14, MUTED, false)
         );
     }
 
-    private TextView stat(
+    private TextView makeStat(
         LinearLayout parent,
         String title,
         int color
     ) {
-        LinearLayout card = vertical();
+        LinearLayout layout = column();
 
-        card.setGravity(Gravity.CENTER);
+        layout.setGravity(Gravity.CENTER);
 
-        card.setPadding(
-            dp(5),
+        layout.setBackground(glass(24));
+
+        layout.setPadding(
+            dp(3),
             dp(15),
-            dp(5),
+            dp(3),
             dp(15)
         );
 
-        card.setBackground(
-            rounded(CARD, 20)
-        );
-
-        card.addView(
+        layout.addView(
             text(title, 12, MUTED, false)
         );
 
-        gap(card, 8);
+        gap(layout, 8);
 
-        TextView value = text(
+        TextView result = text(
             "—",
             16,
             color,
             true
         );
 
-        value.setGravity(Gravity.CENTER);
+        result.setGravity(Gravity.CENTER);
 
-        card.addView(value);
+        layout.addView(result);
 
-        parent.addView(card, weight());
+        parent.addView(layout, weight());
 
-        return value;
+        return result;
     }
 
-    private void createGames(
-        LinearLayout parent
-    ) {
-        parent.addView(
-            text("Библиотека", 31, WHITE, true)
+    private void buildGames(LinearLayout parent) {
+        heading(
+            parent,
+            "Игры",
+            "GAME LIBRARY"
         );
-
-        gap(parent, 8);
 
         gameCount = text(
             "Поиск приложений…",
-            14,
+            15,
             MUTED,
             false
         );
 
         parent.addView(gameCount);
 
-        gap(parent, 20);
+        gap(parent, 18);
 
         parent.addView(
             button(
-                "＋   Выбрать игры",
-                this::openGamePicker
+                "＋  Добавить игры",
+                this::chooseGames
             ),
             full()
-        );
-
-        gap(parent, 14);
-
-        parent.addView(
-            text(
-                "Игры определяются Android. " +
-                "Через кнопку выше можно добавить " +
-                "любое доступное приложение вручную.",
-                13,
-                MUTED,
-                false
-            ),
-            full()
-        );
-
-        gap(parent, 20);
-
-        gamesList = vertical();
-
-        parent.addView(gamesList, full());
-    }
-
-    private void createSystem(
-        LinearLayout parent
-    ) {
-        parent.addView(
-            text("Система", 31, WHITE, true)
-        );
-
-        gap(parent, 23);
-
-        addInfo(
-            parent,
-            "Устройство",
-            android.os.Build.MANUFACTURER
-                + " "
-                + android.os.Build.MODEL
-        );
-
-        addInfo(
-            parent,
-            "Android",
-            android.os.Build.VERSION.RELEASE
-        );
-
-        addInfo(
-            parent,
-            "Android API",
-            String.valueOf(
-                android.os.Build.VERSION.SDK_INT
-            )
-        );
-
-        powerMode = addInfo(
-            parent,
-            "Энергосбережение",
-            "—"
         );
 
         gap(parent, 12);
 
         parent.addView(
+            secondaryButton(
+                "Обновить библиотеку",
+                this::scanApplications
+            ),
+            full()
+        );
+
+        gap(parent, 18);
+
+        parent.addView(
+            text(
+                "Удерживай карточку игры для " +
+                "изменения избранного.",
+                13,
+                MUTED,
+                false
+            )
+        );
+
+        gap(parent, 17);
+
+        library = column();
+
+        parent.addView(library, full());
+    }
+
+    private void buildEngine(LinearLayout parent) {
+        heading(
+            parent,
+            "Frost Engine",
+            "PERFORMANCE CENTER"
+        );
+
+        LinearLayout connection = card();
+
+        connection.addView(
+            text(
+                "Shizuku",
+                21,
+                WHITE,
+                true
+            )
+        );
+
+        gap(connection, 9);
+
+        shizukuStatus = text(
+            "Проверка соединения…",
+            14,
+            MUTED,
+            true
+        );
+
+        connection.addView(shizukuStatus);
+
+        gap(connection, 15);
+
+        connection.addView(
             button(
+                "Подключить Shizuku",
+                this::connectShizuku
+            ),
+            full()
+        );
+
+        parent.addView(connection, full());
+
+        gap(parent, 23);
+
+        parent.addView(
+            text(
+                "Standoff 2",
+                24,
+                WHITE,
+                true
+            )
+        );
+
+        gap(parent, 11);
+
+        LinearLayout profile = card();
+
+        profile.addView(
+            text(
+                "Графический профиль",
+                18,
+                WHITE,
+                true
+            )
+        );
+
+        gap(profile, 10);
+
+        selectedProfile = text(
+            "",
+            15,
+            CYAN,
+            true
+        );
+
+        profile.addView(selectedProfile);
+
+        gap(profile, 15);
+
+        profile.addView(
+            secondaryButton(
+                "Original  •  100%",
+                () -> selectProfile(100)
+            ),
+            full()
+        );
+
+        gap(profile, 9);
+
+        profile.addView(
+            secondaryButton(
+                "Balanced  •  85%",
+                () -> selectProfile(85)
+            ),
+            full()
+        );
+
+        gap(profile, 9);
+
+        profile.addView(
+            secondaryButton(
+                "Potato  •  70%",
+                () -> selectProfile(70)
+            ),
+            full()
+        );
+
+        gap(profile, 9);
+
+        profile.addView(
+            secondaryButton(
+                "Ultra Potato  •  50%",
+                () -> selectProfile(50)
+            ),
+            full()
+        );
+
+        gap(profile, 15);
+
+        profile.addView(
+            text(
+                "Профиль сохраняет целевые параметры. " +
+                "Системное масштабирование не применено.",
+                13,
+                ORANGE,
+                false
+            )
+        );
+
+        parent.addView(profile, full());
+
+        gap(parent, 16);
+
+        parent.addView(
+            button(
+                "▶  Запустить Standoff 2",
+                () -> launch(STANDOFF)
+            ),
+            full()
+        );
+
+        gap(parent, 23);
+
+        parent.addView(
+            text(
+                "Управление",
+                22,
+                WHITE,
+                true
+            )
+        );
+
+        gap(parent, 13);
+
+        parent.addView(
+            secondaryButton(
+                "◎  Sens Test",
+                () -> startActivity(
+                    new Intent(
+                        this,
+                        TouchTestActivity.class
+                    )
+                )
+            ),
+            full()
+        );
+
+        gap(parent, 11);
+
+        parent.addView(
+            secondaryButton(
+                "Sens Fix • рекомендации",
+                this::showSensitivityTips
+            ),
+            full()
+        );
+
+        gap(parent, 11);
+
+        parent.addView(
+            secondaryButton(
+                "Настройки Potato",
+                this::showPotatoTips
+            ),
+            full()
+        );
+
+        refreshProfile();
+    }
+
+    private void buildSettings(LinearLayout parent) {
+        heading(
+            parent,
+            "Система",
+            "DEVICE INFORMATION"
+        );
+
+        info(
+            parent,
+            "Производитель",
+            Build.MANUFACTURER
+        );
+
+        info(
+            parent,
+            "Модель",
+            Build.MODEL
+        );
+
+        info(
+            parent,
+            "Android",
+            Build.VERSION.RELEASE
+        );
+
+        info(
+            parent,
+            "Android API",
+            String.valueOf(Build.VERSION.SDK_INT)
+        );
+
+        info(
+            parent,
+            "Аппаратная платформа",
+            Build.HARDWARE
+        );
+
+        if (Build.VERSION.SDK_INT >= 31) {
+            info(
+                parent,
+                "Процессор",
+                Build.SOC_MODEL
+            );
+        }
+
+        long storage = getFilesDir().getUsableSpace();
+
+        info(
+            parent,
+            "Свободное место",
+            storage > 0
+                ? String.format(
+                    Locale.getDefault(),
+                    "%.1f ГиБ",
+                    storage / 1073741824.0
+                )
+                : "Нет данных"
+        );
+
+        gap(parent, 10);
+
+        parent.addView(
+            secondaryButton(
                 "Настройки питания",
                 () -> openSettings(
                     Settings.ACTION_BATTERY_SAVER_SETTINGS
@@ -833,19 +1079,7 @@ public class MainActivity extends Activity {
         gap(parent, 12);
 
         parent.addView(
-            button(
-                "Настройки дисплея",
-                () -> openSettings(
-                    Settings.ACTION_DISPLAY_SETTINGS
-                )
-            ),
-            full()
-        );
-
-        gap(parent, 12);
-
-        parent.addView(
-            button(
+            secondaryButton(
                 "Настройки приложений",
                 () -> openSettings(
                     Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
@@ -854,157 +1088,119 @@ public class MainActivity extends Activity {
             full()
         );
 
-        gap(parent, 25);
+        gap(parent, 24);
 
-        parent.addView(
-            text(
-                "О приложении",
-                20,
-                WHITE,
-                true
-            )
-        );
-
-        gap(parent, 12);
-
-        TextView about = text(
-            "FrostBoost 2.0.0\n\n" +
-            "Игровой лаунчер и мониторинг устройства.\n\n" +
-            "Температура относится к батарее, " +
-            "а не непосредственно к процессору.\n\n" +
-            "Герцы экрана не являются FPS игры.\n\n" +
-            "Приложение не изменяет яркость " +
-            "и аппаратную температурную защиту.",
+        TextView footer = text(
+            "FrostBoost 3.0.0\nLiquid Edition",
             14,
             MUTED,
-            false
-        );
-
-        about.setLineSpacing(dp(3), 1f);
-
-        parent.addView(about, full());
-    }
-
-    private TextView addInfo(
-        LinearLayout parent,
-        String label,
-        String value
-    ) {
-        LinearLayout card = vertical();
-
-        card.setBackground(
-            rounded(CARD, 20)
-        );
-
-        card.setPadding(
-            dp(17),
-            dp(16),
-            dp(17),
-            dp(16)
-        );
-
-        card.addView(
-            text(label, 13, MUTED, false)
-        );
-
-        gap(card, 7);
-
-        TextView result = text(
-            value,
-            17,
-            WHITE,
             true
         );
 
-        card.addView(result);
+        footer.setGravity(Gravity.CENTER);
 
-        parent.addView(card, full());
-
-        gap(parent, 10);
-
-        return result;
+        parent.addView(footer, full());
     }
 
-    private void createNavigation() {
-        LinearLayout bar = horizontal();
+    private void info(
+        LinearLayout parent,
+        String title,
+        String value
+    ) {
+        LinearLayout panel = card();
+
+        panel.addView(
+            text(title, 13, MUTED, false)
+        );
+
+        gap(panel, 6);
+
+        panel.addView(
+            text(value, 17, WHITE, true)
+        );
+
+        parent.addView(panel, full());
+
+        gap(parent, 11);
+    }
+
+    private void buildNavigation() {
+        LinearLayout bar = row();
+
+        bar.setBackground(glass(36));
 
         bar.setPadding(
             dp(5),
-            dp(7),
+            dp(6),
             dp(5),
-            dp(7)
+            dp(6)
         );
 
-        bar.setBackground(
-            rounded(CARD, 28)
-        );
-
-        String[] labels = {
+        String[] names = {
             "⌂\nГлавная",
             "◫\nИгры",
-            "⚙\nСистема"
+            "❄\nEngine",
+            "⚙\nЕщё"
         };
 
-        for (int i = 0; i < labels.length; i++) {
-            final int index = i;
+        for (int i = 0; i < names.length; i++) {
+            int index = i;
 
-            TextView item = text(
-                labels[i],
-                14,
+            TextView tab = text(
+                names[i],
+                13,
                 MUTED,
                 true
             );
 
-            item.setGravity(Gravity.CENTER);
+            tab.setGravity(Gravity.CENTER);
 
-            item.setLineSpacing(dp(4), 1f);
+            tab.setLineSpacing(dp(4), 1f);
 
-            item.setPadding(
-                dp(4),
-                dp(10),
-                dp(4),
-                dp(10)
+            tab.setPadding(
+                dp(2),
+                dp(11),
+                dp(2),
+                dp(11)
             );
 
-            item.setOnClickListener(v ->
-                showPage(index)
+            tab.setOnClickListener(
+                v -> showPage(index)
             );
 
-            navigation[i] = item;
+            tabs[i] = tab;
 
-            bar.addView(item, weight());
+            bar.addView(tab, weight());
         }
 
         LinearLayout.LayoutParams layout = full();
 
         layout.setMargins(
-            dp(14),
+            dp(13),
             dp(5),
-            dp(14),
+            dp(13),
             dp(12)
         );
 
-        dashboard.addView(bar, layout);
+        main.addView(bar, layout);
     }
 
     private void showPage(int index) {
         currentPage = index;
 
         for (int i = 0; i < pages.length; i++) {
-            boolean selected = i == index;
+            boolean selected = index == i;
 
             pages[i].setVisibility(
                 selected ? View.VISIBLE : View.GONE
             );
 
-            navigation[i].setTextColor(
+            tabs[i].setTextColor(
                 selected ? CYAN : MUTED
             );
 
-            navigation[i].setBackground(
-                selected
-                    ? rounded(CARD2, 20)
-                    : null
+            tabs[i].setBackground(
+                selected ? glass(28) : null
             );
         }
 
@@ -1012,15 +1208,19 @@ public class MainActivity extends Activity {
 
         page.animate().cancel();
 
-        page.setAlpha(0.5f);
+        page.setAlpha(0.4f);
 
-        page.setTranslationY(dp(8));
+        page.setTranslationY(dp(12));
 
         page.animate()
             .alpha(1f)
             .translationY(0f)
-            .setDuration(200)
+            .setDuration(220)
             .start();
+
+        if (index == 2) {
+            updateShizuku();
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -1031,7 +1231,7 @@ public class MainActivity extends Activity {
 
         scanning = true;
 
-        scanner.execute(() -> {
+        worker.execute(() -> {
             List<Game> found = new ArrayList<>();
 
             Set<String> seen = new HashSet<>();
@@ -1039,8 +1239,7 @@ public class MainActivity extends Activity {
             boolean success = true;
 
             try {
-                PackageManager pm =
-                    getPackageManager();
+                PackageManager pm = getPackageManager();
 
                 Intent intent = new Intent(
                     Intent.ACTION_MAIN
@@ -1051,29 +1250,24 @@ public class MainActivity extends Activity {
                 );
 
                 List<ResolveInfo> results =
-                    pm.queryIntentActivities(
-                        intent,
-                        0
-                    );
+                    pm.queryIntentActivities(intent, 0);
 
-                for (ResolveInfo info : results) {
+                for (ResolveInfo entry : results) {
                     if (
-                        Thread.currentThread()
-                            .isInterrupted()
+                        Thread.currentThread().isInterrupted()
                     ) {
                         return;
                     }
 
                     if (
-                        info.activityInfo == null ||
-                        info.activityInfo.applicationInfo
-                            == null
+                        entry.activityInfo == null ||
+                        entry.activityInfo.applicationInfo == null
                     ) {
                         continue;
                     }
 
                     String id =
-                        info.activityInfo.packageName;
+                        entry.activityInfo.packageName;
 
                     if (
                         id == null ||
@@ -1084,19 +1278,20 @@ public class MainActivity extends Activity {
                     }
 
                     ApplicationInfo app =
-                        info.activityInfo.applicationInfo;
+                        entry.activityInfo.applicationInfo;
 
                     if (!app.enabled) {
                         continue;
                     }
 
                     String name = String.valueOf(
-                        info.loadLabel(pm)
+                        entry.loadLabel(pm)
                     );
 
                     boolean game =
                         app.category ==
-                            ApplicationInfo.CATEGORY_GAME;
+                            ApplicationInfo.CATEGORY_GAME ||
+                        STANDOFF.equals(id);
 
                     found.add(
                         new Game(name, id, game)
@@ -1105,9 +1300,7 @@ public class MainActivity extends Activity {
 
                 found.sort(
                     (a, b) ->
-                        a.name.compareToIgnoreCase(
-                            b.name
-                        )
+                        a.name.compareToIgnoreCase(b.name)
                 );
 
             } catch (SecurityException error) {
@@ -1117,10 +1310,7 @@ public class MainActivity extends Activity {
             final boolean completed = success;
 
             handler.post(() -> {
-                if (
-                    isDestroyed() ||
-                    isFinishing()
-                ) {
+                if (isDestroyed() || isFinishing()) {
                     return;
                 }
 
@@ -1131,18 +1321,14 @@ public class MainActivity extends Activity {
                         "Поиск приложений недоступен"
                     );
 
-                    toast(
-                        "Android ограничил доступ " +
-                        "к списку приложений."
-                    );
-
                     return;
                 }
 
-                scanFinished = true;
+                applications.clear();
 
-                apps.clear();
-                apps.addAll(found);
+                applications.addAll(found);
+
+                scanComplete = true;
 
                 renderGames();
             });
@@ -1151,37 +1337,40 @@ public class MainActivity extends Activity {
 
     private void renderGames() {
         homeGames.removeAllViews();
-        gamesList.removeAllViews();
 
-        int count = 0;
-        int selected = 0;
+        library.removeAllViews();
 
-        for (Game game : apps) {
-            boolean favorite =
-                favorites.contains(
-                    game.packageName
-                );
+        int total = 0;
+
+        int saved = 0;
+
+        for (Game game : applications) {
+            boolean favorite = favorites.contains(
+                game.packageName
+            );
 
             if (favorite) {
-                addGameRow(homeGames, game);
-                selected++;
+                addGame(homeGames, game);
+
+                saved++;
             }
 
-            if (game.game || favorite) {
-                addGameRow(gamesList, game);
-                count++;
+            if (favorite || game.game) {
+                addGame(library, game);
+
+                total++;
             }
         }
 
         gameCount.setText(
-            "В библиотеке: " + count +
-            "  •  Избрано: " + selected
+            "Игр: " + total +
+            "  •  Избранных: " + saved
         );
 
-        if (selected == 0) {
+        if (saved == 0) {
             homeGames.addView(
                 text(
-                    "Нажми ＋ и добавь любимые игры.",
+                    "Нажми ＋, чтобы добавить игру.",
                     14,
                     MUTED,
                     false
@@ -1189,10 +1378,10 @@ public class MainActivity extends Activity {
             );
         }
 
-        if (count == 0) {
-            gamesList.addView(
+        if (total == 0) {
+            library.addView(
                 text(
-                    "Выбери игры вручную.",
+                    "Добавь игры вручную.",
                     14,
                     MUTED,
                     false
@@ -1201,35 +1390,27 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void addGameRow(
+    private void addGame(
         LinearLayout parent,
         Game game
     ) {
-        LinearLayout row = horizontal();
+        LinearLayout panel = row();
 
-        row.setBackground(
-            rounded(CARD, 22)
-        );
+        panel.setBackground(glass(28));
 
-        row.setPadding(
-            dp(12),
+        panel.setPadding(
             dp(13),
-            dp(12),
+            dp(13),
+            dp(13),
             dp(13)
         );
 
         ImageView icon = new ImageView(this);
 
-        icon.setScaleType(
-            ImageView.ScaleType.FIT_CENTER
-        );
-
         try {
             icon.setImageDrawable(
                 getPackageManager()
-                    .getApplicationIcon(
-                        game.packageName
-                    )
+                    .getApplicationIcon(game.packageName)
             );
 
         } catch (
@@ -1241,269 +1422,128 @@ public class MainActivity extends Activity {
             );
         }
 
-        row.addView(
+        panel.addView(
             icon,
-            size(dp(45), dp(45))
+            size(dp(46), dp(46))
         );
 
-        space(row, 11);
+        space(panel, 12);
 
-        TextView title = text(
+        TextView name = text(
             game.name,
             15,
             WHITE,
             true
         );
 
-        title.setMaxLines(2);
+        name.setMaxLines(2);
 
-        title.setEllipsize(
+        name.setEllipsize(
             android.text.TextUtils.TruncateAt.END
         );
 
-        row.addView(title, weight());
+        panel.addView(name, weight());
 
-        space(row, 8);
+        space(panel, 7);
 
-        TextView launch = button(
+        TextView play = button(
             "Играть",
-            () -> launchGame(game)
+            () -> launch(game.packageName)
         );
 
-        launch.setTextSize(
-            TypedValue.COMPLEX_UNIT_SP,
-            13
-        );
+        play.setTextSize(13);
 
-        launch.setPadding(
-            dp(13),
+        play.setPadding(
+            dp(14),
             dp(12),
-            dp(13),
+            dp(14),
             dp(12)
         );
 
-        row.addView(launch);
+        panel.addView(play);
 
-        row.setOnLongClickListener(v -> {
-            toggleFavorite(game);
+        panel.setOnLongClickListener(view -> {
+            if (favorites.contains(game.packageName)) {
+                favorites.remove(game.packageName);
+
+                toast("Убрано из избранного");
+
+            } else {
+                favorites.add(game.packageName);
+
+                toast("Добавлено в избранное");
+            }
+
+            saveFavorites();
+
+            renderGames();
 
             return true;
         });
 
-        parent.addView(row, full());
+        parent.addView(panel, full());
 
         gap(parent, 11);
     }
 
-    private void toggleFavorite(Game game) {
-        if (
-            favorites.contains(game.packageName)
-        ) {
-            favorites.remove(game.packageName);
-
-            toast("Удалено из избранного");
-
-        } else {
-            favorites.add(game.packageName);
-
-            toast("Добавлено в избранное");
-        }
-
-        saveFavorites();
-
-        renderGames();
-    }
-
-    private void saveFavorites() {
-        preferences.edit()
-            .putStringSet(
-                FAVORITES,
-                new HashSet<>(favorites)
-            )
-            .apply();
-    }
-
-    private void openGamePicker() {
-        if (!scanFinished) {
-            toast(
-                scanning
-                    ? "Идёт поиск приложений…"
-                    : "Список приложений недоступен."
-            );
+    private void chooseGames() {
+        if (!scanComplete) {
+            toast("Дождись поиска приложений");
 
             return;
         }
 
-        if (apps.isEmpty()) {
-            toast("Приложения не найдены.");
+        if (applications.isEmpty()) {
+            toast("Приложения не найдены");
 
             return;
         }
 
         List<Game> snapshot =
-            new ArrayList<>(apps);
+            new ArrayList<>(applications);
 
-        Set<String> pending =
-            new HashSet<>(favorites);
+        String[] labels =
+            new String[snapshot.size()];
 
-        LinearLayout content = vertical();
+        boolean[] checked =
+            new boolean[snapshot.size()];
 
-        content.setPadding(
-            dp(16),
-            dp(6),
-            dp(16),
-            0
-        );
+        for (int i = 0; i < snapshot.size(); i++) {
+            Game game = snapshot.get(i);
 
-        EditText search = new EditText(this);
+            labels[i] = game.name;
 
-        search.setHint("Поиск игры");
-
-        search.setHintTextColor(MUTED);
-
-        search.setTextColor(WHITE);
-
-        search.setSingleLine(true);
-
-        content.addView(search, full());
-
-        android.widget.ListView list =
-            new android.widget.ListView(this);
-
-        ArrayAdapter<Game> adapter =
-            new ArrayAdapter<>(
-                this,
-                android.R.layout.simple_list_item_multiple_choice,
-                new ArrayList<>(snapshot)
+            checked[i] = favorites.contains(
+                game.packageName
             );
-
-        list.setChoiceMode(
-            android.widget.ListView.CHOICE_MODE_MULTIPLE
-        );
-
-        list.setAdapter(adapter);
-
-        Runnable refreshChecks = () -> {
-            list.clearChoices();
-
-            for (
-                int i = 0;
-                i < adapter.getCount();
-                i++
-            ) {
-                Game game = adapter.getItem(i);
-
-                if (game != null) {
-                    list.setItemChecked(
-                        i,
-                        pending.contains(
-                            game.packageName
-                        )
-                    );
-                }
-            }
-        };
-
-        refreshChecks.run();
-
-        list.setOnItemClickListener(
-            (parent, view, position, id) -> {
-                Game game = adapter.getItem(position);
-
-                if (game == null) {
-                    return;
-                }
-
-                if (list.isItemChecked(position)) {
-                    pending.add(game.packageName);
-                } else {
-                    pending.remove(game.packageName);
-                }
-            }
-        );
-
-        search.addTextChangedListener(
-            new TextWatcher() {
-
-                @Override
-                public void beforeTextChanged(
-                    CharSequence s,
-                    int start,
-                    int count,
-                    int after
-                ) {
-                }
-
-                @Override
-                public void onTextChanged(
-                    CharSequence s,
-                    int start,
-                    int before,
-                    int count
-                ) {
-                    String query = s.toString()
-                        .trim()
-                        .toLowerCase(Locale.ROOT);
-
-                    adapter.setNotifyOnChange(false);
-
-                    adapter.clear();
-
-                    for (Game game : snapshot) {
-                        if (
-                            game.name
-                                .toLowerCase(Locale.ROOT)
-                                .contains(query) ||
-                            game.packageName
-                                .toLowerCase(Locale.ROOT)
-                                .contains(query)
-                        ) {
-                            adapter.add(game);
-                        }
-                    }
-
-                    adapter.notifyDataSetChanged();
-
-                    refreshChecks.run();
-                }
-
-                @Override
-                public void afterTextChanged(
-                    Editable s
-                ) {
-                }
-            }
-        );
-
-        int screenHeight =
-            getResources()
-                .getDisplayMetrics()
-                .heightPixels;
-
-        content.addView(
-            list,
-            size(
-                -1,
-                Math.min(
-                    dp(360),
-                    screenHeight / 2
-                )
-            )
-        );
+        }
 
         new AlertDialog.Builder(this)
-            .setTitle("Мои игры")
-            .setView(content)
-            .setNegativeButton(
-                "Отмена",
-                null
+            .setTitle("Выбери игры")
+            .setMultiChoiceItems(
+                labels,
+                checked,
+                (dialog, index, value) ->
+                    checked[index] = value
             )
+            .setNegativeButton("Отмена", null)
             .setPositiveButton(
                 "Сохранить",
                 (dialog, which) -> {
-                    favorites.clear();
+                    for (
+                        int i = 0;
+                        i < snapshot.size();
+                        i++
+                    ) {
+                        String id =
+                            snapshot.get(i).packageName;
 
-                    favorites.addAll(pending);
+                        if (checked[i]) {
+                            favorites.add(id);
+                        } else {
+                            favorites.remove(id);
+                        }
+                    }
 
                     saveFavorites();
 
@@ -1513,105 +1553,416 @@ public class MainActivity extends Activity {
             .show();
     }
 
-    private void launchGame(Game game) {
-        int status = power == null
-            ? -1
-            : power.getCurrentThermalStatus();
+    private void saveFavorites() {
+        prefs.edit()
+            .putStringSet(
+                "favorites",
+                new HashSet<>(favorites)
+            )
+            .apply();
+    }
 
+    private void launch(String packageName) {
         if (
-            status >=
-            PowerManager.THERMAL_STATUS_SEVERE
+            power != null &&
+            power.getCurrentThermalStatus() >=
+                PowerManager.THERMAL_STATUS_SEVERE
         ) {
             new AlertDialog.Builder(this)
                 .setTitle("Сильный нагрев")
                 .setMessage(
                     "Android сообщает о сильном " +
-                    "нагреве устройства. Рекомендуется " +
-                    "дать телефону остыть перед игрой."
+                    "нагреве. Дай телефону остыть."
                 )
-                .setPositiveButton(
-                    "Понятно",
-                    null
-                )
+                .setPositiveButton("Понятно", null)
                 .show();
 
             return;
         }
 
         try {
-            Intent launch = getPackageManager()
-                .getLaunchIntentForPackage(
-                    game.packageName
-                );
+            Intent intent = getPackageManager()
+                .getLaunchIntentForPackage(packageName);
 
-            if (launch == null) {
-                toast(
-                    "Не удалось найти экран запуска."
-                );
-
-                scanApplications();
+            if (intent == null) {
+                toast("Приложение не найдено");
 
                 return;
             }
 
-            launch.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-            );
-
-            startActivity(launch);
+            startActivity(intent);
 
         } catch (
             ActivityNotFoundException |
             SecurityException error
         ) {
-            toast(
-                "Android не разрешил запуск приложения."
-            );
-
-            scanApplications();
+            toast("Не удалось запустить приложение");
         }
     }
 
-    private void createMiniMonitor(
-        FrameLayout root
-    ) {
-        mini = vertical();
+    private void optimize() {
+        StringBuilder report = new StringBuilder();
+
+        boolean saver = false;
+
+        boolean hot = false;
+
+        if (power != null) {
+            saver = power.isPowerSaveMode();
+
+            hot = power.getCurrentThermalStatus() >=
+                PowerManager.THERMAL_STATUS_MODERATE;
+
+            report.append(
+                hot
+                    ? "● Повышенный нагрев\n"
+                    : "● Нет умеренного или сильного нагрева\n"
+            );
+
+            report.append(
+                saver
+                    ? "● Энергосбережение включено\n"
+                    : "● Энергосбережение выключено\n"
+            );
+        }
+
+        if (memory != null) {
+            ActivityManager.MemoryInfo info =
+                new ActivityManager.MemoryInfo();
+
+            memory.getMemoryInfo(info);
+
+            report.append(
+                String.format(
+                    Locale.getDefault(),
+                    "● Доступно RAM: %.2f ГиБ\n",
+                    info.availMem / 1073741824.0
+                )
+            );
+
+            if (info.lowMemory) {
+                report.append(
+                    "● Android сообщает о нехватке памяти\n"
+                );
+            }
+        }
+
+        long storage = getFilesDir().getUsableSpace();
+
+        if (storage > 0) {
+            report.append(
+                String.format(
+                    Locale.getDefault(),
+                    "● Свободное место: %.1f ГиБ\n",
+                    storage / 1073741824.0
+                )
+            );
+        }
+
+        if (hot) {
+            report.append(
+                "\nРекомендуется охладить устройство.\n"
+            );
+        }
+
+        if (saver) {
+            report.append(
+                "\nПроверь режим энергосбережения.\n"
+            );
+        }
+
+        report.append(
+            "\nПроверка завершена. " +
+            "Системные параметры не изменялись."
+        );
+
+        AlertDialog.Builder dialog =
+            new AlertDialog.Builder(this);
+
+        dialog.setTitle("FrostBoost • Оптимизация");
+
+        dialog.setMessage(report.toString());
+
+        dialog.setNegativeButton("Закрыть", null);
+
+        if (saver) {
+            dialog.setPositiveButton(
+                "Питание",
+                (d, w) -> openSettings(
+                    Settings.ACTION_BATTERY_SAVER_SETTINGS
+                )
+            );
+        } else {
+            dialog.setPositiveButton(
+                "Игры",
+                (d, w) -> showPage(1)
+            );
+        }
+
+        dialog.show();
+    }
+
+    private void connectShizuku() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                Intent intent = getPackageManager()
+                    .getLaunchIntentForPackage(SHIZUKU_APP);
+
+                if (intent != null) {
+                    startActivity(intent);
+
+                } else {
+                    toast("Сначала установи Shizuku");
+                }
+
+                return;
+            }
+
+            if (Shizuku.isPreV11()) {
+                toast("Обнови Shizuku");
+
+                return;
+            }
+
+            if (
+                Shizuku.checkSelfPermission() ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                updateShizuku();
+
+                toast("Shizuku уже подключён");
+
+                return;
+            }
+
+            if (
+                Shizuku.shouldShowRequestPermissionRationale()
+            ) {
+                toast(
+                    "Разреши FrostBoost доступ " +
+                    "в настройках Shizuku"
+                );
+
+                return;
+            }
+
+            Shizuku.requestPermission(SHIZUKU_REQUEST);
+
+        } catch (RuntimeException error) {
+            toast("Сервис Shizuku недоступен");
+
+            updateShizuku();
+        }
+    }
+
+    private void updateShizuku() {
+        if (shizukuStatus == null) {
+            return;
+        }
+
+        try {
+            if (!Shizuku.pingBinder()) {
+                shizukuStatus.setText(
+                    "● Сервис не запущен"
+                );
+
+                shizukuStatus.setTextColor(ORANGE);
+
+                return;
+            }
+
+            if (Shizuku.isPreV11()) {
+                shizukuStatus.setText(
+                    "● Требуется обновление"
+                );
+
+                shizukuStatus.setTextColor(ORANGE);
+
+                return;
+            }
+
+            boolean allowed =
+                Shizuku.checkSelfPermission() ==
+                PackageManager.PERMISSION_GRANTED;
+
+            shizukuStatus.setText(
+                allowed
+                    ? "● Подключено"
+                    : "● Требуется разрешение"
+            );
+
+            shizukuStatus.setTextColor(
+                allowed ? GREEN : ORANGE
+            );
+
+        } catch (RuntimeException error) {
+            shizukuStatus.setText(
+                "● Соединение недоступно"
+            );
+
+            shizukuStatus.setTextColor(RED);
+        }
+    }
+
+    private void selectProfile(int scale) {
+        if (
+            scale != 100 &&
+            scale != 85 &&
+            scale != 70 &&
+            scale != 50
+        ) {
+            return;
+        }
+
+        prefs.edit()
+            .putInt("graphics_target", scale)
+            .apply();
+
+        refreshProfile();
+
+        toast(
+            "Целевой профиль сохранён. " +
+            "Графика игры не изменена."
+        );
+    }
+
+    private void refreshProfile() {
+        int scale = prefs.getInt(
+            "graphics_target",
+            100
+        );
+
+        String name;
+
+        switch (scale) {
+            case 85:
+                name = "Balanced";
+                break;
+
+            case 70:
+                name = "Potato";
+                break;
+
+            case 50:
+                name = "Ultra Potato";
+                break;
+
+            default:
+                name = "Original";
+                scale = 100;
+        }
+
+        android.util.DisplayMetrics metrics =
+            getResources().getDisplayMetrics();
+
+        int width = Math.max(
+            metrics.widthPixels,
+            metrics.heightPixels
+        );
+
+        int height = Math.min(
+            metrics.widthPixels,
+            metrics.heightPixels
+        );
+
+        int targetWidth =
+            Math.round(width * scale / 100f);
+
+        int targetHeight =
+            Math.round(height * scale / 100f);
+
+        selectedProfile.setText(
+            name + " • " + scale + "%\n" +
+            "Расчётная область: " +
+            targetWidth + " × " + targetHeight
+        );
+    }
+
+    private void showSensitivityTips() {
+        new AlertDialog.Builder(this)
+            .setTitle("Sens Fix")
+            .setMessage(
+                "Для более предсказуемого управления:\n\n" +
+
+                "• Выбери стабильный лимит FPS.\n\n" +
+
+                "• Отключи ускорение камеры в игре, " +
+                "если настройка доступна.\n\n" +
+
+                "• Не меняй системный DPI для " +
+                "регулировки чувствительности.\n\n" +
+
+                "• Сравни плавность управления до " +
+                "и после нагрева.\n\n" +
+
+                "• Проверь интервалы касаний " +
+                "через Sens Test.\n\n" +
+
+                "FrostBoost не изменяет чувствительность " +
+                "камеры внутри игры."
+            )
+            .setPositiveButton(
+                "Sens Test",
+                (d, w) -> startActivity(
+                    new Intent(
+                        this,
+                        TouchTestActivity.class
+                    )
+                )
+            )
+            .setNegativeButton("Закрыть", null)
+            .show();
+    }
+
+    private void showPotatoTips() {
+        new AlertDialog.Builder(this)
+            .setTitle("Potato • Standoff 2")
+            .setMessage(
+                "Рекомендуемые параметры внутри игры, " +
+                "если они доступны:\n\n" +
+
+                "• Низкая детализация окружения.\n" +
+                "• Минимальное качество эффектов.\n" +
+                "• Сглаживание выключено.\n" +
+                "• Тени выключены.\n" +
+                "• Минимальная детализация шейдеров.\n" +
+                "• Ограничение 60 FPS.\n\n" +
+
+                "Снижение разрешения не гарантирует " +
+                "отдельную пикселизацию освещения."
+            )
+            .setPositiveButton(
+                "Запустить",
+                (d, w) -> launch(STANDOFF)
+            )
+            .setNegativeButton("Закрыть", null)
+            .show();
+    }
+
+    private void buildMini(FrameLayout root) {
+        mini = column();
 
         mini.setGravity(Gravity.CENTER);
 
-        mini.setPadding(
-            dp(5),
-            dp(5),
-            dp(5),
-            dp(5)
-        );
+        mini.setBackground(glass(20));
 
-        mini.setBackground(
-            gradient(
-                0xFF103262,
-                BG,
-                0
-            )
-        );
-
-        miniTemp = text(
+        miniTemperature = text(
             "—",
-            22,
+            23,
             WHITE,
             true
         );
 
         miniStatus = text(
             "—",
-            11,
+            12,
             GREEN,
             true
         );
 
         miniStatus.setGravity(Gravity.CENTER);
 
-        mini.addView(miniTemp);
+        mini.addView(miniTemperature);
 
         gap(mini, 5);
 
@@ -1621,10 +1972,7 @@ public class MainActivity extends Activity {
 
         root.addView(
             mini,
-            new FrameLayout.LayoutParams(
-                -1,
-                -1
-            )
+            new FrameLayout.LayoutParams(-1, -1)
         );
     }
 
@@ -1634,9 +1982,7 @@ public class MainActivity extends Activity {
                 PackageManager.FEATURE_PICTURE_IN_PICTURE
             )
         ) {
-            toast(
-                "Мини-окно не поддерживается."
-            );
+            toast("Мини-окно не поддерживается");
 
             return;
         }
@@ -1644,31 +1990,22 @@ public class MainActivity extends Activity {
         try {
             PictureInPictureParams params =
                 new PictureInPictureParams.Builder()
-                    .setAspectRatio(
-                        new Rational(16, 9)
-                    )
+                    .setAspectRatio(new Rational(16, 9))
                     .build();
 
             if (!enterPictureInPictureMode(params)) {
                 toast(
-                    "Разреши режим " +
-                    "«Картинка в картинке»."
+                    "Разреши режим «Картинка в картинке»"
                 );
             }
 
-        } catch (
-            IllegalStateException |
-            IllegalArgumentException |
-            SecurityException error
-        ) {
-            toast(
-                "Не удалось открыть мини-монитор."
-            );
+        } catch (RuntimeException error) {
+            toast("Не удалось открыть мини-монитор");
         }
     }
 
     private void showMini(boolean enabled) {
-        dashboard.setVisibility(
+        main.setVisibility(
             enabled ? View.GONE : View.VISIBLE
         );
 
@@ -1690,14 +2027,8 @@ public class MainActivity extends Activity {
         showMini(enabled);
     }
 
+    @SuppressWarnings("deprecation")
     private void updateStats() {
-        updateBattery();
-        updateMemory();
-        updateThermalStatus();
-        updateDisplay();
-    }
-
-    private void updateBattery() {
         Intent data = registerReceiver(
             null,
             new IntentFilter(
@@ -1705,242 +2036,175 @@ public class MainActivity extends Activity {
             )
         );
 
-        if (data == null) {
-            temperature.setText("—");
-            miniTemp.setText("—");
-            battery.setText("—");
-
-            return;
-        }
-
-        int raw = data.getIntExtra(
-            BatteryManager.EXTRA_TEMPERATURE,
-            Integer.MIN_VALUE
-        );
-
-        if (raw >= -400 && raw <= 900) {
-            float degrees = raw / 10f;
-
-            String label = String.format(
-                Locale.getDefault(),
-                "%.1f°C",
-                degrees
+        if (data != null) {
+            int raw = data.getIntExtra(
+                BatteryManager.EXTRA_TEMPERATURE,
+                Integer.MIN_VALUE
             );
 
-            temperature.setText(label);
-            miniTemp.setText(label);
+            if (raw >= -400 && raw <= 900) {
+                float degrees = raw / 10f;
 
-            graph.add(degrees);
+                ring.setValue(degrees);
+
+                graph.add(degrees);
+
+                miniTemperature.setText(
+                    String.format(
+                        Locale.getDefault(),
+                        "%.1f°C",
+                        degrees
+                    )
+                );
+
+            } else {
+                ring.setValue(Float.NaN);
+
+                miniTemperature.setText("—");
+            }
+
+            int level = data.getIntExtra(
+                BatteryManager.EXTRA_LEVEL,
+                -1
+            );
+
+            int scale = data.getIntExtra(
+                BatteryManager.EXTRA_SCALE,
+                -1
+            );
+
+            if (
+                level >= 0 &&
+                scale > 0 &&
+                level <= scale
+            ) {
+                int percent = Math.round(
+                    100f * level / scale
+                );
+
+                battery.setText(percent + "%");
+
+                battery.setTextColor(
+                    percent <= 15 ? RED : GREEN
+                );
+
+            } else {
+                battery.setText("—");
+            }
 
         } else {
-            temperature.setText("—");
-            miniTemp.setText("—");
-        }
+            ring.setValue(Float.NaN);
 
-        int level = data.getIntExtra(
-            BatteryManager.EXTRA_LEVEL,
-            -1
-        );
+            miniTemperature.setText("—");
 
-        int scale = data.getIntExtra(
-            BatteryManager.EXTRA_SCALE,
-            -1
-        );
-
-        if (
-            level >= 0 &&
-            scale > 0 &&
-            level <= scale
-        ) {
-            int value = Math.round(
-                level * 100f / scale
-            );
-
-            battery.setText(value + "%");
-
-            battery.setTextColor(
-                value <= 15 ? RED : GREEN
-            );
-
-        } else {
             battery.setText("—");
         }
-    }
 
-    private void updateMemory() {
-        if (memory == null) {
-            ram.setText("—");
+        if (memory != null) {
+            ActivityManager.MemoryInfo info =
+                new ActivityManager.MemoryInfo();
 
-            return;
+            memory.getMemoryInfo(info);
+
+            if (
+                info.availMem >= 0 &&
+                info.totalMem > 0 &&
+                info.availMem <= info.totalMem
+            ) {
+                ram.setText(
+                    String.format(
+                        Locale.getDefault(),
+                        "%.1f ГиБ",
+                        info.availMem / 1073741824.0
+                    )
+                );
+
+                ram.setTextColor(
+                    info.lowMemory ? ORANGE : CYAN
+                );
+
+            } else {
+                ram.setText("—");
+            }
         }
 
-        ActivityManager.MemoryInfo info =
-            new ActivityManager.MemoryInfo();
+        android.view.Display display =
+            getWindowManager().getDefaultDisplay();
 
-        memory.getMemoryInfo(info);
+        if (display != null) {
+            float rate = display.getRefreshRate();
 
-        if (
-            info.availMem < 0 ||
-            info.totalMem <= 0 ||
-            info.availMem > info.totalMem
-        ) {
-            ram.setText("—");
-
-            return;
-        }
-
-        double free =
-            info.availMem / 1073741824.0;
-
-        ram.setText(
-            String.format(
-                Locale.getDefault(),
-                "%.1f ГиБ",
-                free
-            )
-        );
-
-        ram.setTextColor(
-            info.lowMemory ? ORANGE : CYAN
-        );
-    }
-
-    private void updateThermalStatus() {
-        if (power == null) {
-            setThermal(
-                "Нет данных",
-                MUTED
-            );
-
-            return;
-        }
-
-        powerMode.setText(
-            power.isPowerSaveMode()
-                ? "Включено"
-                : "Выключено"
-        );
-
-        int status =
-            power.getCurrentThermalStatus();
-
-        switch (status) {
-
-            case PowerManager.THERMAL_STATUS_NONE:
-                setThermal(
-                    "Нагрев в норме",
-                    GREEN
-                );
-                break;
-
-            case PowerManager.THERMAL_STATUS_LIGHT:
-                setThermal(
-                    "Лёгкий нагрев",
-                    CYAN
-                );
-                break;
-
-            case PowerManager.THERMAL_STATUS_MODERATE:
-                setThermal(
-                    "Умеренный нагрев",
-                    ORANGE
-                );
-                break;
-
-            case PowerManager.THERMAL_STATUS_SEVERE:
-                setThermal(
-                    "Сильный нагрев",
-                    RED
-                );
-                break;
-
-            case PowerManager.THERMAL_STATUS_CRITICAL:
-                setThermal(
-                    "Критический нагрев",
-                    RED
-                );
-                break;
-
-            case PowerManager.THERMAL_STATUS_EMERGENCY:
-                setThermal(
-                    "Перегрев!",
-                    RED
-                );
-                break;
-
-            case PowerManager.THERMAL_STATUS_SHUTDOWN:
-                setThermal(
-                    "Угроза выключения",
-                    RED
-                );
-                break;
-
-            default:
-                setThermal(
-                    "Нет данных",
-                    MUTED
-                );
-        }
-
-        boolean hot =
-            status >=
-            PowerManager.THERMAL_STATUS_SEVERE;
-
-        warning.setVisibility(
-            hot ? View.VISIBLE : View.GONE
-        );
-
-        if (hot && !warned) {
-            toast(
-                "FrostBoost: сильный нагрев устройства."
+            hz.setText(
+                Float.isFinite(rate) &&
+                rate > 0 &&
+                rate < 1000
+                    ? Math.round(rate) + " Гц"
+                    : "—"
             );
         }
 
-        warned = hot;
+        if (power != null) {
+            int status = power.getCurrentThermalStatus();
+
+            switch (status) {
+                case PowerManager.THERMAL_STATUS_NONE:
+                    thermalLabel("Нагрев в норме", GREEN);
+                    break;
+
+                case PowerManager.THERMAL_STATUS_LIGHT:
+                    thermalLabel("Лёгкий нагрев", CYAN);
+                    break;
+
+                case PowerManager.THERMAL_STATUS_MODERATE:
+                    thermalLabel("Умеренный нагрев", ORANGE);
+                    break;
+
+                case PowerManager.THERMAL_STATUS_SEVERE:
+                    thermalLabel("Сильный нагрев", RED);
+                    break;
+
+                case PowerManager.THERMAL_STATUS_CRITICAL:
+                    thermalLabel("Критический нагрев", RED);
+                    break;
+
+                case PowerManager.THERMAL_STATUS_EMERGENCY:
+                    thermalLabel("Перегрев", RED);
+                    break;
+
+                case PowerManager.THERMAL_STATUS_SHUTDOWN:
+                    thermalLabel("Угроза выключения", RED);
+                    break;
+
+                default:
+                    thermalLabel("Нет данных", MUTED);
+            }
+        } else {
+            thermalLabel("Нет данных", MUTED);
+        }
+
+        if (currentPage == 2) {
+            updateShizuku();
+        }
     }
 
-    private void setThermal(
+    private void thermalLabel(
         String message,
         int color
     ) {
         thermal.setText("●  " + message);
+
         thermal.setTextColor(color);
 
         miniStatus.setText(message);
+
         miniStatus.setTextColor(color);
-    }
 
-    @SuppressWarnings("deprecation")
-    private void updateDisplay() {
-        android.view.Display display =
-            getWindowManager().getDefaultDisplay();
-
-        if (display == null) {
-            refresh.setText("—");
-
-            return;
-        }
-
-        float hz = display.getRefreshRate();
-
-        if (
-            Float.isFinite(hz) &&
-            hz > 0 &&
-            hz < 1000
-        ) {
-            refresh.setText(
-                Math.round(hz) + " Гц"
-            );
-        } else {
-            refresh.setText("—");
-        }
+        ring.setAccent(color);
     }
 
     private void openSettings(String action) {
         try {
-            startActivity(
-                new Intent(action)
-            );
+            startActivity(new Intent(action));
 
         } catch (
             ActivityNotFoundException |
@@ -1948,48 +2212,189 @@ public class MainActivity extends Activity {
         ) {
             try {
                 startActivity(
-                    new Intent(
-                        Settings.ACTION_SETTINGS
-                    )
+                    new Intent(Settings.ACTION_SETTINGS)
                 );
 
             } catch (
                 ActivityNotFoundException |
                 SecurityException fallback
             ) {
-                toast(
-                    "Настройки недоступны."
-                );
+                toast("Настройки недоступны");
             }
         }
     }
 
-    private void toast(String message) {
+    private void toast(String value) {
         Toast.makeText(
             this,
-            message,
+            value,
             Toast.LENGTH_SHORT
         ).show();
+    }
+
+    private static final class TemperatureRing
+        extends View {
+
+        private final Paint paint =
+            new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private final RectF bounds = new RectF();
+
+        private final float density;
+
+        private float temperature = Float.NaN;
+
+        private int accent = CYAN;
+
+        TemperatureRing(Context context) {
+            super(context);
+
+            density = getResources()
+                .getDisplayMetrics().density;
+
+            paint.setStrokeCap(Paint.Cap.ROUND);
+
+            paint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void setValue(float value) {
+            temperature = value;
+
+            setContentDescription(
+                Float.isFinite(value)
+                    ? String.format(
+                        Locale.getDefault(),
+                        "Температура батареи %.1f градуса",
+                        value
+                    )
+                    : "Температура недоступна"
+            );
+
+            invalidate();
+        }
+
+        void setAccent(int color) {
+            accent = color;
+
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+
+            float cx = getWidth() / 2f;
+
+            float cy = getHeight() / 2f;
+
+            float radius =
+                Math.min(cx, cy) - 14f * density;
+
+            if (radius <= 0) {
+                return;
+            }
+
+            bounds.set(
+                cx - radius,
+                cy - radius,
+                cx + radius,
+                cy + radius
+            );
+
+            paint.setStyle(Paint.Style.STROKE);
+
+            paint.setStrokeWidth(9f * density);
+
+            paint.setColor(0xFF1C3454);
+
+            canvas.drawArc(
+                bounds,
+                135f,
+                270f,
+                false,
+                paint
+            );
+
+            if (Float.isFinite(temperature)) {
+                float progress = Math.max(
+                    0f,
+                    Math.min(1f, temperature / 60f)
+                );
+
+                paint.setColor(
+                    (accent & 0x00FFFFFF) | 0x33000000
+                );
+
+                paint.setStrokeWidth(17f * density);
+
+                canvas.drawArc(
+                    bounds,
+                    135f,
+                    270f * progress,
+                    false,
+                    paint
+                );
+
+                paint.setColor(accent);
+
+                paint.setStrokeWidth(8f * density);
+
+                canvas.drawArc(
+                    bounds,
+                    135f,
+                    270f * progress,
+                    false,
+                    paint
+                );
+            }
+
+            paint.setStyle(Paint.Style.FILL);
+
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+
+            paint.setTextSize(31f * density);
+
+            paint.setColor(WHITE);
+
+            String value = Float.isFinite(temperature)
+                ? String.format(
+                    Locale.getDefault(),
+                    "%.1f°",
+                    temperature
+                )
+                : "—";
+
+            canvas.drawText(
+                value,
+                cx,
+                cy + 5f * density,
+                paint
+            );
+
+            paint.setColor(MUTED);
+
+            paint.setTextSize(10f * density);
+
+            canvas.drawText(
+                "БАТАРЕЯ  °C",
+                cx,
+                cy + 25f * density,
+                paint
+            );
+        }
     }
 
     private static final class TemperatureGraph
         extends View {
 
-        private static final int MAX_POINTS = 60;
-
         private final ArrayDeque<Float> samples =
             new ArrayDeque<>();
 
-        private final Paint line =
+        private final Paint paint =
             new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        private final Paint fill =
-            new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path line = new Path();
 
-        private final Paint grid =
-            new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        private final Path path = new Path();
         private final Path area = new Path();
 
         private final float density;
@@ -2000,27 +2405,9 @@ public class MainActivity extends Activity {
             density = getResources()
                 .getDisplayMetrics().density;
 
-            line.setColor(CYAN);
+            paint.setStrokeJoin(Paint.Join.ROUND);
 
-            line.setStyle(Paint.Style.STROKE);
-
-            line.setStrokeWidth(2.3f * density);
-
-            line.setStrokeCap(Paint.Cap.ROUND);
-
-            line.setStrokeJoin(Paint.Join.ROUND);
-
-            fill.setColor(0x2560DAFF);
-
-            fill.setStyle(Paint.Style.FILL);
-
-            grid.setColor(0x303A78AB);
-
-            grid.setStrokeWidth(density);
-
-            setContentDescription(
-                "График температуры батареи"
-            );
+            paint.setStrokeCap(Paint.Cap.ROUND);
         }
 
         void add(float value) {
@@ -2028,7 +2415,7 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            if (samples.size() >= MAX_POINTS) {
+            if (samples.size() >= 60) {
                 samples.removeFirst();
             }
 
@@ -2045,23 +2432,20 @@ public class MainActivity extends Activity {
 
             float height = getHeight();
 
-            if (
-                width <= 0 ||
-                height <= 0
-            ) {
+            if (width <= 0 || height <= 0) {
                 return;
             }
+
+            paint.setStyle(Paint.Style.STROKE);
+
+            paint.setColor(0x253F88BD);
+
+            paint.setStrokeWidth(density);
 
             for (int i = 1; i <= 3; i++) {
                 float y = height * i / 4f;
 
-                canvas.drawLine(
-                    0,
-                    y,
-                    width,
-                    y,
-                    grid
-                );
+                canvas.drawLine(0, y, width, y, paint);
             }
 
             if (samples.size() < 2) {
@@ -2072,55 +2456,46 @@ public class MainActivity extends Activity {
 
             float max = -Float.MAX_VALUE;
 
-            for (float value : samples) {
-                min = Math.min(min, value);
-                max = Math.max(max, value);
+            for (float sample : samples) {
+                min = Math.min(min, sample);
+
+                max = Math.max(max, sample);
             }
 
-            float range = Math.max(
-                max - min,
-                5f
-            );
+            float range = Math.max(5f, max - min);
 
-            float center = (min + max) / 2f;
-
-            float bottom = center - range / 2f;
-
-            float padding = 4f * density;
-
-            float usableHeight =
-                Math.max(
-                    1f,
-                    height - padding * 2f
-                );
+            float bottom =
+                (min + max) / 2f - range / 2f;
 
             float step =
                 width / (samples.size() - 1f);
 
-            path.reset();
+            float padding = density * 4f;
+
+            line.reset();
 
             int index = 0;
 
-            for (float value : samples) {
+            for (float sample : samples) {
                 float x = index * step;
 
                 float normalized =
-                    (value - bottom) / range;
+                    (sample - bottom) / range;
 
-                float y =
-                    height - padding -
-                    normalized * usableHeight;
+                float y = height - padding -
+                    normalized *
+                    Math.max(1f, height - 2f * padding);
 
                 if (index == 0) {
-                    path.moveTo(x, y);
+                    line.moveTo(x, y);
                 } else {
-                    path.lineTo(x, y);
+                    line.lineTo(x, y);
                 }
 
                 index++;
             }
 
-            area.set(path);
+            area.set(line);
 
             area.lineTo(width, height);
 
@@ -2128,9 +2503,19 @@ public class MainActivity extends Activity {
 
             area.close();
 
-            canvas.drawPath(area, fill);
+            paint.setStyle(Paint.Style.FILL);
 
-            canvas.drawPath(path, line);
+            paint.setColor(0x2867CAFF);
+
+            canvas.drawPath(area, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+
+            paint.setStrokeWidth(2.3f * density);
+
+            paint.setColor(CYAN);
+
+            canvas.drawPath(line, paint);
         }
     }
 }
