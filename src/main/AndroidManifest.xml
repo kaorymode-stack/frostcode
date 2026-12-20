@@ -7,13 +7,16 @@
 
         <intent>
             <action android:name="android.intent.action.MAIN" />
+
             <category
                 android:name="android.intent.category.LAUNCHER" />
         </intent>
 
-        <package android:name="moe.shizuku.privileged.api" />
+        <package
+            android:name="moe.shizuku.privileged.api" />
 
-        <package android:name="com.axlebolt.standoff2" />
+        <package
+            android:name="com.axlebolt.standoff2" />
 
     </queries>
 
@@ -25,8 +28,8 @@
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:icon="@drawable/frost_icon"
-        android:label="FrostBoost"
         android:roundIcon="@drawable/frost_icon"
+        android:label="FROST"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -39,16 +42,9 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <activity
-            android:name=".TouchTestActivity"
-            android:exported="false"
-            android:hardwareAccelerated="true" />
-
-        <activity
-            android:name=".MainActivity"
+            android:name=".LiquidActivity"
             android:exported="true"
-            android:resizeableActivity="true"
-            android:supportsPictureInPicture="true"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation">
+            android:hardwareAccelerated="true">
 
             <intent-filter>
 
@@ -61,6 +57,18 @@
             </intent-filter>
 
         </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
+
+        <activity
+            android:name=".TouchTestActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
 
     </application>
 
