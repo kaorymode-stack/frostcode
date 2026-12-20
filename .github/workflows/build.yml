@@ -1,81 +1,89 @@
-name: FrostBoost Android
+name: FrostBoost Liquid Edition
 
 on:
   push:
     branches:
       - main
       - master
+      - liquid-v3
+
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+
   build:
-    name: FrostBoost APK
+
+    name: Build FrostBoost 3.0
+
     runs-on: ubuntu-24.04
+
     timeout-minutes: 30
 
     steps:
 
-      - name: Download source
+      - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Install Java 17
+      - name: Install Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Check Android SDK
+      - name: Prepare Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Android SDK: $ANDROID_HOME"
-          java -version
-
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
           test -x "$SDKMANAGER"
-
-          "$SDKMANAGER" --version
 
           "$SDKMANAGER" \
             "platforms;android-35" \
             "build-tools;34.0.0" \
             "build-tools;35.0.0"
 
-      - name: Install Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Check project
+      - name: Verify project files
         shell: bash
         run: |
           set -euo pipefail
 
-          gradle --version
-
           test -f settings.gradle
           test -f build.gradle
+          test -f gradle.properties
           test -f src/main/AndroidManifest.xml
+
+          test -f src/main/res/drawable/frost_icon.xml
+
           test -f src/main/java/com/frostboost/MainActivity.java
+
+          test -f src/main/java/com/frostboost/TouchTestActivity.java
+
+          java -version
+          gradle --version
 
           find src -type f -print
 
-      - name: Build APK
+      - name: Compile FrostBoost
         shell: bash
         run: |
           set -euo pipefail
 
           gradle assembleDebug \
-            --no-daemon \
             --stacktrace \
-            --console=plain
+            --console=plain \
+            --no-daemon
 
-      - name: Prepare FrostBoost APK
+      - name: Prepare APK
         shell: bash
         run: |
           set -euo pipefail
@@ -83,33 +91,35 @@ jobs:
           mkdir -p output
 
           APK="$(find build/outputs/apk/debug \
-            -type f -name '*.apk' -print -quit)"
+            -type f \
+            -name '*.apk' \
+            -print -quit)"
 
-          if [ -z "$APK" ]; then
-            echo "::error::APK not found"
+          if [[ -z "$APK" ]]; then
+            echo "::error::APK was not generated"
             exit 1
           fi
 
-          cp "$APK" output/FrostBoost.apk
+          cp "$APK" output/FrostBoost-3.0.apk
 
-          test -s output/FrostBoost.apk
+          test -s output/FrostBoost-3.0.apk
 
           ls -lh output/
 
-      - name: Verify APK
+      - name: Verify APK signature
         shell: bash
         run: |
           set -euo pipefail
 
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
-            verify --verbose output/FrostBoost.apk
+            verify --verbose output/FrostBoost-3.0.apk
 
-          sha256sum output/FrostBoost.apk
+          sha256sum output/FrostBoost-3.0.apk
 
-      - name: Download FrostBoost
+      - name: Upload FrostBoost
         uses: actions/upload-artifact@v4
         with:
-          name: FrostBoost-Android
-          path: output/FrostBoost.apk
-          if-no-files-found: error
+          name: FrostBoost-Liquid-3.0
+          path: output/FrostBoost-3.0.apk
           retention-days: 30
+          if-no-files-found: error
