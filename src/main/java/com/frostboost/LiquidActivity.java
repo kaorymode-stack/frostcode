@@ -2206,3 +2206,308 @@ public final class LiquidActivity extends Activity {
             return true;
 
         } 
+        catch (NumberFormatException error) {
+            return false;
+        }
+    }
+
+    private void postMessage(String message) {
+        handler.post(() -> {
+            if (isDestroyed() || isFinishing()) {
+                return;
+            }
+
+            String display = message;
+
+            if (message.startsWith("ERROR:")) {
+                display = message.substring(6);
+
+            } else if (message.startsWith("REQUEST:")) {
+                display = message.substring(8);
+            }
+
+            if (status != null) {
+                status.setText(display);
+
+                status.setTextColor(
+                    message.startsWith("ERROR:")
+                        ? RED
+                        : BLUE
+                );
+            }
+
+            if (visible) {
+                new AlertDialog.Builder(this)
+                    .setTitle("FROST Engine")
+                    .setMessage(display)
+                    .setPositiveButton("OK", null)
+                    .show();
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void chooseGame() {
+        PackageManager pm = getPackageManager();
+
+        Intent intent = new Intent(Intent.ACTION_MAIN);
+
+        intent.addCategory(Intent.CATEGORY_LAUNCHER);
+
+        List<ResolveInfo> results;
+
+        try {
+            results = pm.queryIntentActivities(intent, 0);
+        } catch (SecurityException error) {
+            toast("Поиск приложений недоступен");
+            return;
+        }
+
+        List<ResolveInfo> games = new ArrayList<>();
+
+        Set<String> seen = new HashSet<>();
+
+        for (ResolveInfo item : results) {
+            if (
+                item.activityInfo == null ||
+                item.activityInfo.applicationInfo == null
+            ) {
+                continue;
+            }
+
+            String id = item.activityInfo.packageName;
+
+            if (
+                id == null ||
+                id.equals(getPackageName()) ||
+                !item.activityInfo.applicationInfo.enabled ||
+                !seen.add(id)
+            ) {
+                continue;
+            }
+
+            games.add(item);
+        }
+
+        games.sort(
+            (a, b) ->
+                a.loadLabel(pm).toString()
+                    .compareToIgnoreCase(
+                        b.loadLabel(pm).toString()
+                    )
+        );
+
+        if (games.isEmpty()) {
+            toast("Приложения не найдены");
+            return;
+        }
+
+        String[] names = new String[games.size()];
+
+        for (int i = 0; i < games.size(); i++) {
+            names[i] = games.get(i)
+                .loadLabel(pm)
+                .toString();
+        }
+
+        new AlertDialog.Builder(this)
+            .setTitle("Выбери игру")
+            .setItems(
+                names,
+                (dialog, index) -> {
+                    ResolveInfo game = games.get(index);
+
+                    gamePackage =
+                        game.activityInfo.packageName;
+
+                    gameName = names[index];
+
+                    prefs.edit()
+                        .putString(
+                            "game_package",
+                            gamePackage
+                        )
+                        .putString(
+                            "game_name",
+                            gameName
+                        )
+                        .apply();
+
+                    showPage(0);
+                }
+            )
+            .show();
+    }
+
+    private void launchGame() {
+        try {
+            Intent launch = getPackageManager()
+                .getLaunchIntentForPackage(gamePackage);
+
+            if (launch == null) {
+                toast("Игра не найдена");
+                return;
+            }
+
+            startActivity(launch);
+
+        } catch (RuntimeException error) {
+            toast("Не удалось открыть игру");
+        }
+    }
+
+    private void openLauncher() {
+        startActivity(
+            new Intent(
+                this,
+                MainActivity.class
+            )
+        );
+    }
+
+    private void openSettings(String action) {
+        try {
+            startActivity(new Intent(action));
+
+        } catch (RuntimeException error) {
+            try {
+                startActivity(
+                    new Intent(Settings.ACTION_SETTINGS)
+                );
+
+            } catch (RuntimeException fallback) {
+                toast("Настройки недоступны");
+            }
+        }
+    }
+
+    private void toast(String message) {
+        Toast.makeText(
+            this,
+            message,
+            Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    private static final class FrostLogo
+        extends View {
+
+        private final Paint paint =
+            new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        FrostLogo(Context context) {
+            super(context);
+
+            setContentDescription("FROST");
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+
+            float cx = getWidth() / 2f;
+
+            float cy = getHeight() / 2f;
+
+            float radius = Math.min(cx, cy);
+
+            if (radius <= 0) {
+                return;
+            }
+
+            paint.setStyle(Paint.Style.FILL);
+
+            paint.setShader(
+                new RadialGradient(
+                    cx,
+                    cy,
+                    radius,
+                    new int[]{
+                        0xFF163E59,
+                        0xFF0A1D2B,
+                        0x0060D7FF
+                    },
+                    new float[]{
+                        0f,
+                        0.72f,
+                        1f
+                    },
+                    Shader.TileMode.CLAMP
+                )
+            );
+
+            canvas.drawCircle(
+                cx,
+                cy,
+                radius,
+                paint
+            );
+
+            paint.setShader(null);
+
+            paint.setColor(0xFF04101A);
+
+            canvas.drawCircle(
+                cx,
+                cy,
+                radius * 0.79f,
+                paint
+            );
+
+            paint.setStyle(Paint.Style.STROKE);
+
+            paint.setStrokeWidth(radius * 0.018f);
+
+            paint.setColor(0xAA9CDEFF);
+
+            canvas.drawCircle(
+                cx,
+                cy,
+                radius * 0.79f,
+                paint
+            );
+
+            paint.setStrokeWidth(radius * 0.055f);
+
+            paint.setStrokeCap(Paint.Cap.ROUND);
+
+            paint.setColor(BLUE);
+
+            for (int i = 0; i < 6; i++) {
+                canvas.save();
+
+                canvas.rotate(
+                    i * 60f,
+                    cx,
+                    cy
+                );
+
+                canvas.drawLine(
+                    cx,
+                    cy,
+                    cx,
+                    cy - radius * 0.49f,
+                    paint
+                );
+
+                canvas.drawLine(
+                    cx,
+                    cy - radius * 0.30f,
+                    cx - radius * 0.13f,
+                    cy - radius * 0.41f,
+                    paint
+                );
+
+                canvas.drawLine(
+                    cx,
+                    cy - radius * 0.30f,
+                    cx + radius * 0.13f,
+                    cy - radius * 0.41f,
+                    paint
+                );
+
+                canvas.restore();
+            }
+        }
+    }
+}
